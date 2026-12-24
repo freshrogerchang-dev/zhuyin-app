@@ -45,14 +45,47 @@ function stopActiveGames(){
   fishActive = false;
   raceActive = false;
   document.removeEventListener('keydown', handleRaceKeydown);
+  saveGameAnswers();
 }
 
 // ---- 這一場答錯的字 ----
 const MISS_SHOW_MAX = 6; // 結算只列前幾個，一次太多孩子會看不下去
 let gameMissKeys = [];
 let gameMissCount = 0;
+// 答對、答錯都先記在 gameAnswers，離開遊戲畫面時由 stopActiveGames() 一次存起來。
+const gameAnswers = new Map();
+function noteGameAnswer(key, correct){
+  const answer = gameAnswers.get(key) || {right:0, wrong:0};
+  answer[correct ? 'right' : 'wrong']++;
+  gameAnswers.set(key, answer);
+}
+function noteGameHit(key){ noteGameAnswer(key, true); }
+function saveGameAnswers(){
+  const answers = [...gameAnswers];
+  gameAnswers.clear();
+  if(!answers.length || accountLocked || progressLoading || progressLoadFailed) return;
+  const now = new Date().toISOString();
+  const rows = answers.map(([rawKey, {right, wrong}])=>{
+    const key = PracticePlan.gameKey(rawKey);
+    const old = progressMap[key] || {};
+    // 之後答對不會清掉「答錯過」(二選一很容易猜中)，要回去練習才算補起來。
+    const missedBefore = old.last_reward === 1;
+    const row = {
+      character:key, best_reward:0,
+      perfect_count:(old.perfect_count || 0) + right,
+      attempt_count:(old.attempt_count || 0) + right + wrong,
+      last_reward: wrong || missedBefore ? 1 : 3,
+      updated_at: !wrong && missedBefore ? old.updated_at : now
+    };
+    progressMap[key] = row;
+    return {...row, character:profileKey(key)};
+  });
+  accountFrom('zhuyin_app_char_progress').upsert(rows)
+    .then(({error})=>{ if(error) console.warn('遊戲成績儲存失敗', error); });
+}
 function resetGameMisses(){ gameMissKeys = []; gameMissCount = 0; }
 function noteGameMiss(key){
+  noteGameAnswer(key, false);
   gameMissCount++;
   if(!gameMissKeys.includes(key)) gameMissKeys.push(key);
 }

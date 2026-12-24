@@ -1381,7 +1381,9 @@ const BADGES = [
   { id:'race15', title:'賽車冠軍', icon:'👑', desc:'注音賽車贏 15 次', target:15, compute:()=> raceWinCount },
   { id:'streak3', title:'堅持不懈', icon:'✨', desc:'連續練習 3 天', target:3, compute:()=> bestStreak },
   { id:'streak7', title:'連續打卡一週', icon:'🔥', desc:'連續練習 7 天', target:7, compute:()=> bestStreak },
-  { id:'streak30', title:'打卡王', icon:'💎', desc:'連續練習 30 天', target:30, compute:()=> bestStreak }
+  { id:'streak30', title:'打卡王', icon:'💎', desc:'連續練習 30 天', target:30, compute:()=> bestStreak },
+  { id:'sticker10', title:'貼紙收藏家', icon:'🌈', desc:'收集 10 張注音貼紙', target:10, compute:()=> stickerCount() },
+  { id:'stickerAll', title:'貼紙全滿貫', icon:'🎨', desc:`收集全部注音貼紙(${zhuyinData.length} 張)`, target:zhuyinData.length, compute:()=> stickerCount() }
 ];
 
 function isBadgeUnlocked(badgeId){
@@ -1390,7 +1392,8 @@ function isBadgeUnlocked(badgeId){
   return badge ? badge.compute() >= badge.target : false;
 }
 
-// 造型解鎖的門檻對應到上面的徽章，達成越多門檻，長頸鹿/賽車顏色就換得越好看。
+// 造型解鎖的門檻對應到上面的徽章。伙伴解鎖後由孩子在裝扮畫面自己選(見 collection.js)，
+// 賽車顏色則自動用最新解鎖的。
 const MASCOT_UNLOCKS = [
   { emoji:'🦒', badgeId:null },
   { emoji:'🦁', badgeId:'char5' },
@@ -1404,33 +1407,11 @@ const CAR_COLOR_UNLOCKS = [
   { color:'#B25FE0', badgeId:'race5' },
   { color:'#F2B705', badgeId:'race15' }
 ];
-function currentMascotEmoji(){
-  let chosen = MASCOT_UNLOCKS[0].emoji;
-  MASCOT_UNLOCKS.forEach(m=>{ if(isBadgeUnlocked(m.badgeId)) chosen = m.emoji; });
-  return chosen;
-}
 function currentCarColor(){
   let chosen = CAR_COLOR_UNLOCKS[0].color;
   CAR_COLOR_UNLOCKS.forEach(c=>{ if(isBadgeUnlocked(c.badgeId)) chosen = c.color; });
   return chosen;
 }
-function updateHomeMascot(){
-  const el = document.getElementById('home-mascot');
-  if(!el) return;
-  const mascot = currentMascotEmoji();
-  if(mascot === '🦒'){
-    const img = document.createElement('img');
-    img.src = 'assets/giraffe-guide.svg';
-    img.alt = '拿著鉛筆的長頸鹿學習夥伴';
-    img.width = 160;
-    img.height = 180;
-    el.replaceChildren(img);
-  } else {
-    el.textContent = mascot;
-    el.setAttribute('aria-label', '已解鎖的學習夥伴');
-  }
-}
-
 function renderBadges(){
   const wrap = document.getElementById('badges-list');
   wrap.innerHTML = '';
@@ -1529,6 +1510,33 @@ function renderParentSection(container, title, keys){
   container.appendChild(section);
 }
 
+// 家長看的遊戲答題狀況：答對率低於七成的字列出來。
+function renderParentGameSection(container){
+  const rows = [...Object.keys(charData), ...zhuyinData.map(z=>z.symbol)]
+    .map(key=>({key, game:progressMap[PracticePlan.gameKey(key)]})).filter(row=>row.game?.attempt_count > 0);
+  const total = rows.reduce((sum,row)=> sum + row.game.attempt_count, 0);
+  const right = rows.reduce((sum,row)=> sum + row.game.perfect_count, 0);
+  const rate = row=> row.game.perfect_count / row.game.attempt_count;
+  const weak = rows.filter(row=> rate(row) < 0.7).sort((a,b)=> rate(a) - rate(b)).slice(0, 15);
+  const section = document.createElement('div');
+  section.className = 'parent-section';
+  const add = (parent, tag, className, text)=>{
+    const el = document.createElement(tag);
+    el.className = className;
+    el.textContent = text;
+    parent.appendChild(el);
+    return el;
+  };
+  add(section, 'h3', '', '遊戲答題');
+  add(section, 'div', 'summary', total ? `答對 ${right} / ${total} 題。答錯的隔天會優先排進今日小任務，每天最多 3 個。` : '還沒有遊戲答題紀錄');
+  if(weak.length){
+    add(section, 'div', 'chip-label', '遊戲裡常答錯');
+    const list = add(section, 'div', 'chip-list', '');
+    weak.forEach(row=> add(list, 'span', 'chip needs-work', row.key));
+  }
+  container.appendChild(section);
+}
+
 function renderParentView(){
   const wrap = document.getElementById('parent-progress');
   wrap.innerHTML = '';
@@ -1536,6 +1544,7 @@ function renderParentView(){
   renderParentSection(wrap, '注音符號', zhuyinData.map(z=>z.symbol));
   renderParentSection(wrap, '詞語', wordData);
   renderParentSection(wrap, '英文字母', Object.keys(letterData));
+  renderParentGameSection(wrap);
   document.getElementById('parent-settings-msg').textContent = '';
 }
 
@@ -1550,14 +1559,15 @@ function resetCoins(){
 
 function resetProgress(){
   if(!confirm(`確定要把「${currentProfileName()}」的所有練習紀錄跟成就進度都歸零嗎？`)) return;
-  if(!confirm('再次確認：這樣會清除所有已熟練的字、詞、注音、字母紀錄，還有賽車勝場、連續打卡天數，沒辦法復原，確定要繼續嗎？')) return;
+  if(!confirm('再次確認：這樣會清除所有已熟練的字、詞、注音、字母紀錄，還有遊戲紀錄、賽車勝場、連續打卡天數，沒辦法復原(買過的貼紙跟裝扮會保留)，確定要繼續嗎？')) return;
   // 資料庫目前只開放 insert/select/update 的權限(沒有 delete)，所以用「把每一筆
   // 都歸零」取代「刪除」。而且現在有多個檔案共用同一張表，不能再像以前一樣
   // 用「篩選全部的列」來歸零(那樣會連其他小孩的紀錄都一起清空)，改成只針對
   // 目前 progressMap 裡「這個檔案自己」的 key 一筆一筆歸零。
-  const keys = Object.keys(progressMap);
+  // 貼紙和裝扮是用金幣買的，不是練習紀錄，所以保留。
+  const keys = Object.keys(progressMap).filter(key=> !isPurchaseKey(key));
   const finishReset = () => {
-    progressMap = {};
+    progressMap = Object.fromEntries(Object.entries(progressMap).filter(([key])=> isPurchaseKey(key)));
     raceWinCount = 0;
     currentStreak = 0;
     bestStreak = 0;
@@ -1620,6 +1630,7 @@ const MOLE_WAVE_MS = 4500;
 const MOLE_HINT_MS = 3500;
 const MOLE_WRONG_MS = 1800;
 let moleTimer = null, moleActive = false, moleLocked = false, moleScore = 0;
+let moleHinted = false; // 這一題已經顯示符號，打中只是看形狀，不算聽對
 let moleTarget = null, moleWaveId = null, moleHintId = null;
 
 function startMole(){
@@ -1660,7 +1671,7 @@ function clearMoleHoles(){
     hole.setAttribute('aria-label', '地鼠洞');
   });
 }
-function revealMoleTarget(){ document.getElementById('mole-target').textContent = moleTarget; }
+function revealMoleTarget(){ moleHinted = true; document.getElementById('mole-target').textContent = moleTarget; }
 function playMoleTarget(){
   const target = moleTarget;
   playZhuyinClip(target).then(ok=>{ if(!ok && moleActive && moleTarget === target) revealMoleTarget(); });
@@ -1668,6 +1679,7 @@ function playMoleTarget(){
 function nextMoleTarget(){
   const symbols = zhuyinData.map(z=>z.symbol).filter(s=> s !== moleTarget);
   moleTarget = pickWeightedFrom(symbols);
+  moleHinted = false;
   document.getElementById('mole-target').textContent = '👂';
   cancelGameLater(moleHintId);
   moleHintId = gameLater(revealMoleTarget, MOLE_HINT_MS);
@@ -1702,6 +1714,7 @@ function hitMole(hole){
   cancelGameLater(moleHintId);
   if(hole.dataset.symbol === moleTarget){
     playMoleHitSound();
+    if(!moleHinted) noteGameHit(moleTarget);
     moleScore++;
     document.getElementById('mole-score').textContent = moleScore;
     if(duelActive && duelGameKey==='mole') reportDuelProgress(moleScore);
@@ -1853,6 +1866,7 @@ function tryMatchResolve(){
   const pair = matchPairs.find(p=>p.char===matchSelectedChar);
   if(pair.zhuyin===matchSelectedZhuyin){
     pair.solved = true;
+    if(!gameMissKeys.includes(pair.char)) noteGameHit(pair.char);
     matchSolvedCount++;
     matchSelectedChar = null;
     matchSelectedZhuyin = null;
@@ -1945,7 +1959,7 @@ function pickRaceAnswer(side){
   document.getElementById('race-car-player').style.left = (side === 'left' ? 25 : 75) + '%';
   raceRivalProgress += RACE_SLOW_STEP;
   raceProgress += isCorrect ? RACE_SOLO_RIGHT_STEP : RACE_SOLO_WRONG_STEP;
-  if(!isCorrect) noteGameMiss(raceCurrentChar);
+  if(isCorrect) noteGameHit(raceCurrentChar); else noteGameMiss(raceCurrentChar);
   if(isCorrect) playRaceMoveSound(); else playRaceBlockedSound();
   updateRaceCars();
 
@@ -2143,7 +2157,7 @@ function pickMpRaceAnswer(side){
   }
   document.getElementById('mp-race-car-player').style.left = (side === 'left' ? 25 : 75) + '%';
   mpProgress += isCorrect ? RACE_SPRINT_STEP : RACE_SLOW_STEP;
-  if(!isCorrect) noteGameMiss(mpCurrentChar);
+  if(isCorrect) noteGameHit(mpCurrentChar); else noteGameMiss(mpCurrentChar);
   if(isCorrect) playRaceMoveSound(); else playRaceBlockedSound();
   updateMpRaceCars();
   broadcastMpProgress();
@@ -2519,7 +2533,7 @@ function popBalloon(balloon, isCorrect){
   if(isCorrect){
     playBalloonPopSound();
     balloonScore++;
-    if(!balloonRoundMissed) balloonCleanCount++;
+    if(!balloonRoundMissed){ balloonCleanCount++; noteGameHit(balloonCurrentChar); }
     document.getElementById('balloon-score').textContent = balloonScore;
     if(duelActive && duelGameKey==='balloon') reportDuelProgress(balloonScore);
     balloonRoundActive = false;
@@ -2613,6 +2627,7 @@ function catchFish(fish, label, isCorrect){
   if(isCorrect){
     playBalloonPopSound();
     label.classList.add('correct');
+    noteGameHit(fishCurrentChar);
     fishScore++;
     document.getElementById('fish-score').textContent = fishScore;
     if(duelActive && duelGameKey==='fish') reportDuelProgress(fishScore);

@@ -47,7 +47,7 @@ function loadZhuyinClip(symbol){
     .catch(error=>{ delete zhuyinClips[symbol]; throw error; });
   return zhuyinClips[symbol];
 }
-async function playZhuyinClip(symbol){
+async function playZhuyinClip(symbol, onEnd){
   cancelLearningSpeech();
   const generation = speechGeneration;
   try{
@@ -57,7 +57,11 @@ async function playZhuyinClip(symbol){
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.connect(ctx.destination);
-    source.onended = ()=>{ if(generation === speechGeneration) learningSpeechActive = false; };
+    source.onended = ()=>{
+      if(generation !== speechGeneration) return;
+      learningSpeechActive = false;
+      if(onEnd) onEnd();
+    };
     learningSource = source;
     learningSpeechActive = true;
     source.start();

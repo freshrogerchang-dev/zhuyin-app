@@ -40,9 +40,9 @@ function practiceTile(item){
   const label = document.createElement('strong');
   label.textContent = item.key;
   const kind = document.createElement('span');
-  kind.textContent = PRACTICE_LABELS[item.type];
+  kind.textContent = item.fromGame ? '🎮 再練一次' : PRACTICE_LABELS[item.type];
   button.append(label, kind);
-  button.setAttribute('aria-label', `練習${PRACTICE_LABELS[item.type]} ${item.key}`);
+  button.setAttribute('aria-label', `練習${PRACTICE_LABELS[item.type]} ${item.key}${item.fromGame ? '，遊戲裡答錯過' : ''}`);
   button.onclick = ()=> startPlannedPractice(item);
   return button;
 }

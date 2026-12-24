@@ -15,7 +15,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/hanzi-writer@3/dist/hanzi-writer.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
-<link rel="stylesheet" href="style.css?v=20261224-games">
+<link rel="stylesheet" href="style.css?v=20261224b">
 </head>
 <body>
 <div id="app">
@@ -46,7 +46,7 @@
         <h1>注音筆順練習</h1>
         <p class="sub">聽一聽，寫一寫<br>一起學會新本領！</p>
       </div>
-      <div class="mascot" id="home-mascot"><img src="assets/giraffe-guide.svg" alt="拿著鉛筆的長頸鹿學習夥伴" width="160" height="180"></div>
+      <button class="mascot" id="home-mascot" onclick="openWardrobe()" aria-label="我的學習伙伴，點一下幫長頸鹿打扮"><img src="assets/giraffe-guide.svg" alt="" width="160" height="180"></button>
     </div>
     <p class="sub streak-line" id="home-streak"></p>
     <section class="daily-card" aria-labelledby="daily-title">
@@ -63,6 +63,8 @@
     </nav>
     <div class="home-extras">
       <button class="extra-card" onclick="showScreen('screen-arcade')"><svg aria-hidden="true"><use href="assets/learning-icons.svg#game"></use></svg><span><strong>遊戲時間</strong><small>用金幣開啟冒險</small></span><span aria-hidden="true">→</span></button>
+      <button class="extra-card" onclick="openStickers()"><svg aria-hidden="true"><use href="assets/learning-icons.svg?v=20261224b#sticker"></use></svg><span><strong>注音貼紙簿</strong><small>用金幣收集貼紙</small></span><span aria-hidden="true">→</span></button>
+      <button class="extra-card" onclick="openWardrobe()"><svg aria-hidden="true"><use href="assets/learning-icons.svg?v=20261224b#wardrobe"></use></svg><span><strong>長頸鹿裝扮</strong><small>試穿帽子和眼鏡</small></span><span aria-hidden="true">→</span></button>
       <button class="extra-card" onclick="showScreen('screen-badges'); renderBadges();"><svg aria-hidden="true"><use href="assets/learning-icons.svg#medal"></use></svg><span><strong>成就徽章牆</strong><small>看看自己的進步</small></span><span aria-hidden="true">→</span></button>
     </div>
     <button class="parent-link" onclick="showScreen('screen-parent'); renderParentView();">家長專區與設定 →</button>
@@ -268,6 +270,47 @@
     </div>
   </div>
 
+  <!-- 注音貼紙簿 -->
+  <div class="screen collection-screen" id="screen-stickers">
+    <div class="topbar">
+      <button class="back-btn" onclick="showScreen('screen-home')">← 返回</button>
+      <div class="coin-badge"><span class="icon">🪙</span><span class="coin-count">8</span></div>
+    </div>
+    <div class="card">
+      <h2>注音貼紙簿</h2>
+      <p class="sub" id="sticker-count"></p>
+      <div class="collection-stage">
+        <p id="sticker-empty">點一張貼紙，聽聽它的聲音！</p>
+        <div id="sticker-detail" hidden>
+          <div class="sticker-row"><span class="sticker-big" id="sticker-emoji"></span><strong id="sticker-symbol"></strong><span id="sticker-word"></span></div>
+          <button class="game-speech-btn" onclick="playStickerSound()">🔊 再聽一次</button>
+          <button class="btn btn-primary" id="sticker-buy"></button>
+        </div>
+        <div class="msg" id="sticker-msg" role="status"></div>
+      </div>
+      <div class="sticker-grid" id="sticker-grid"></div>
+    </div>
+  </div>
+
+  <!-- 長頸鹿裝扮 -->
+  <div class="screen collection-screen" id="screen-wardrobe">
+    <div class="topbar">
+      <button class="back-btn" onclick="showScreen('screen-home')">← 返回</button>
+      <div class="coin-badge"><span class="icon">🪙</span><span class="coin-count">8</span></div>
+    </div>
+    <div class="card">
+      <h2>幫長頸鹿打扮</h2>
+      <div class="collection-stage">
+        <div id="wardrobe-preview"></div>
+        <div class="msg" id="wardrobe-msg" role="status"></div>
+        <button class="btn btn-primary" id="wardrobe-buy" hidden></button>
+      </div>
+      <div class="wardrobe-grid" id="wardrobe-grid"></div>
+      <h2 class="mascot-heading">誰陪我練習？</h2>
+      <div class="mascot-list" id="mascot-list"></div>
+    </div>
+  </div>
+
   <!-- 家長專區 -->
   <div class="screen" id="screen-parent">
     <div class="topbar">
@@ -328,7 +371,7 @@
       <p class="game-result-best" id="game-result-best"></p>
       <div class="game-misses" id="game-result-misses" hidden>
         <h2>這些再認識一次</h2>
-        <p class="sub">點一下可以聽發音</p>
+        <p class="sub">點一下可以聽發音，明天的小任務會幫你複習</p>
         <div class="miss-list" id="game-result-miss-list"></div>
       </div>
       <button class="btn btn-primary" id="game-result-replay" onclick="replayFromGameResult()">🔁 再玩一次</button>
@@ -710,10 +753,11 @@
 <script src="account-store.js?v=20261003-auth"></script>
 <script src="account-auth.js?v=20261003-auth"></script>
 <script src="data.js"></script>
-<script src="learning-media.js?v=20261224-games"></script>
-<script src="practice-plan.js?v=20261002"></script>
-<script src="daily-practice.js?v=20261002"></script>
-<script src="game-result.js?v=20261224-games"></script>
-<script src="app.js?v=20261224-games"></script>
+<script src="learning-media.js?v=20261224b"></script>
+<script src="practice-plan.js?v=20261224b"></script>
+<script src="daily-practice.js?v=20261224b"></script>
+<script src="game-result.js?v=20261224b"></script>
+<script src="collection.js?v=20261224b"></script>
+<script src="app.js?v=20261224b"></script>
 </body>
 </html>

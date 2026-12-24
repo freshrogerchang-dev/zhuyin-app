@@ -1,5 +1,5 @@
 // Mini-game behaviour in a real browser with fake data. Uses a fake clock, so games finish instantly.
-// Scenarios are independent and run in parallel contexts.
+// Scenarios are independent and run in parallel contexts, four at a time.
 const {chromium} = require('playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -193,6 +193,120 @@ const scenarios = {
     await page.evaluate(()=>{showScreen('screen-race-multi');startMultiRaceMatch();receiveMpOpponentFinish({pct:90});});
     await page.clock.runFor(1300);
     assert.match(await text(page,'game-result-title'),/朋友這次比較快/);
+  },
+  async 'game answers are saved apart from writing progress and return tomorrow'(page){
+    const rows = ()=>page.evaluate(()=>fixtureWrites.flatMap(w=>w.payload).filter(p=>/^(p2_)?__game_/.test(p.character||'')));
+    await play(page,'race');
+    const [wrong,right] = await page.evaluate(()=>{
+      const answer=(char,ok)=>{raceCurrentChar=char;raceLocked=false;pickRaceAnswer(ok?raceCorrectSide:raceCorrectSide==='left'?'right':'left');};
+      answer('火',false); answer('山',true); return ['火','山'];
+    });
+    assert.equal((await rows()).length,0,'saved in one batch');
+    await page.evaluate(()=>showScreen('screen-home'));
+    assert.deepEqual((await rows()).map(r=>[r.character,r.attempt_count,r.perfect_count,r.last_reward]),[['__game_火__',1,0,1],['__game_山__',1,1,3]]);
+    assert.equal(await page.evaluate(k=>progressMap[k],wrong),undefined,'writing record untouched');
+    const missedAt = (await rows())[0].updated_at;
+    // A later lucky guess keeps the reminder and its date.
+    await page.clock.runFor(1000);
+    await play(page,'race');
+    await page.evaluate(()=>{raceCurrentChar='火';pickRaceAnswer(raceCorrectSide);showScreen('screen-home');});
+    const again = (await rows()).at(-1);
+    assert.deepEqual([again.attempt_count,again.perfect_count,again.last_reward,again.updated_at],[2,1,1,missedAt]);
+    // Next day it leads the daily list; practising it clears it.
+    await page.clock.setSystemTime(Date.now()+86400000);
+    await page.evaluate(()=>openDailyPractice());
+    assert.match(await page.locator('#daily-suggestions button').first().innerText(),/火[\s\S]*再練一次/);
+    await shots(page,'daily-game');
+    await page.evaluate(()=>{showScreen('screen-parent');renderParentView();});
+    assert.match(await text(page,'parent-progress'),/答對 2 \/ 3 題/);
+    await page.evaluate(()=>recordProgress('火',3));
+    assert.equal(await page.evaluate(()=>todayPracticePlan().due.some(i=>i.key==='火')),false);
+    // Hinted mole hits are shape matching, not listening.
+    await play(page,'mole'); await page.clock.runFor(2900+3600);
+    const mole = await page.evaluate(()=>{document.querySelector(`.hole[data-symbol="${moleTarget}"]`).click();return gameAnswers.size;});
+    assert.equal(mole,0);
+    // Another child's games do not mix, and an unread record is never overwritten.
+    await page.evaluate(()=>switchProfile(2));
+    const count = (await rows()).length;
+    await page.evaluate(()=>{noteGameMiss('火');showScreen('screen-home');});
+    assert.equal((await rows()).at(-1).character,'p2___game_火__');
+    await page.evaluate(()=>{progressLoadFailed=true;noteGameMiss('火');showScreen('screen-home');});
+    assert.equal((await rows()).length,count+1);
+  },
+  async 'stickers: listen, buy once, no charge when offline'(page){
+    await page.evaluate(()=>{coins=9;syncCoinDisplay();});
+    await page.getByRole('button',{name:/注音貼紙簿/}).click();
+    assert.equal(await page.locator('.sticker-tile').count(),37);
+    assert.equal(await page.evaluate(()=>zhuyinData.every(z=>STICKER_EMOJI[z.symbol])),true);
+    await page.locator('.sticker-tile').nth(1).click();
+    await settle(page,()=>learningSource);
+    assert.equal(await text(page,'sticker-word'),'皮球');
+    await page.evaluate(()=>{fixtureFailed=true;});
+    await page.locator('#sticker-buy').click();
+    await settle(page,()=>/連不上/.test(document.getElementById('sticker-msg').textContent));
+    assert.deepEqual(await page.evaluate(()=>[coins,stickerCount()]),[9,0]);
+    await page.evaluate(()=>{fixtureFailed=false;});
+    await page.evaluate(()=>{const b=document.getElementById('sticker-buy');buySticker();buySticker();});
+    await settle(page,()=>stickerCount()===1);
+    assert.equal(await page.evaluate(()=>coins),5,'double tap charges once');
+    assert.equal(await page.locator('#sticker-buy').isVisible(),false);
+    await page.locator('.sticker-tile').nth(3).click();
+    await page.locator('#sticker-buy').click();
+    await settle(page,()=>stickerCount()===2);
+    await shots(page,'stickers');
+    await page.setViewportSize({width:320,height:568});
+    await page.locator('.sticker-tile').last().click();
+    await page.evaluate(()=>window.scrollTo(0,document.body.scrollHeight));
+    const box = await page.locator('#sticker-detail').boundingBox();
+    assert.ok(box.y>=0 && box.y+box.height<=568,'the chosen sticker stays visible while scrolling');
+    await page.locator('.sticker-tile').nth(4).click();
+    assert.match(await text(page,'sticker-buy'),/還差 3/);
+    await page.locator('#sticker-buy').click();
+    assert.equal(await active(page),'screen-daily');
+    // Owned things survive a reload and a progress reset, and stay with one child.
+    await page.evaluate(()=>initFromSupabase());
+    assert.equal(await page.evaluate(()=>stickerCount()),2);
+    await page.evaluate(async()=>{window.confirm=()=>true;resetProgress();await new Promise(r=>queueMicrotask(()=>queueMicrotask(r)));await initFromSupabase();});
+    assert.deepEqual(await page.evaluate(()=>[stickerCount(),masteredCount(['大']),todayPracticePlan().due.length]),[2,0,0]);
+    await page.evaluate(()=>switchProfile(2));
+    assert.equal(await page.evaluate(()=>stickerCount()),0);
+  },
+  async 'wardrobe: try on, buy, swap, take off, choose a companion'(page){
+    await page.evaluate(()=>{coins=60;syncCoinDisplay();});
+    await page.locator('#home-mascot').click();
+    assert.equal(await active(page),'screen-wardrobe');
+    const tile = name=>page.locator('.wear-tile',{hasText:name});
+    await tile('皇冠').click();
+    assert.match(await page.locator('#wardrobe-preview svg').getAttribute('aria-label'),/皇冠/);
+    assert.deepEqual(await page.evaluate(()=>[coins,wornIds()]),[60,[]],'trying on is free');
+    await page.locator('#wardrobe-buy').click();
+    await settle(page,()=>isWearing('crown'));
+    assert.equal(await page.evaluate(()=>coins),40);
+    for(const [name,id] of [['圓眼鏡','glasses'],['圍巾','scarf'],['生日帽','party']]){
+      await tile(name).click(); await page.locator('#wardrobe-buy').click();
+      await page.waitForFunction(id=>isWearing(id),id,{polling:50});
+    }
+    assert.deepEqual(await page.evaluate(()=>wornIds()),['party','glasses','scarf'],'one hat at a time');
+    await tile('圓眼鏡').click();
+    assert.deepEqual(await page.evaluate(()=>wornIds()),['party','scarf']);
+    await tile('皇冠').click();
+    assert.deepEqual(await page.evaluate(()=>[coins,wornIds()]),[18,['crown','scarf']],'owned items are free to wear');
+    await shots(page,'wardrobe');
+    assert.equal(await page.locator('.mascot-tile:not([disabled])').count(),1);
+    // Unlocking the lion shows it automatically; the child can switch back.
+    await page.evaluate(()=>{Object.keys(charData).slice(0,5).forEach(k=>progressMap[k]={attempt_count:1,best_reward:3,perfect_count:1});openWardrobe();});
+    await page.locator('.mascot-tile').nth(1).click();
+    await page.evaluate(()=>showScreen('screen-home'));
+    assert.equal(await text(page,'home-mascot'),'🦁');
+    await page.evaluate(()=>openWardrobe());
+    await tile('圓眼鏡').click();
+    await page.evaluate(()=>showScreen('screen-home'));
+    assert.match(await page.locator('#home-mascot svg').getAttribute('aria-label'),/圓眼鏡/,'dressing up brings the giraffe back');
+    await shots(page,'home-dressed');
+    // Contact sheet: every item drawn on the giraffe, for visual review.
+    await page.evaluate(()=>{document.body.innerHTML='<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;background:#fff">'+WARDROBE.map(i=>giraffeSvg([i.id])).join('')+'</div>';});
+    await page.setViewportSize({width:820,height:1080});
+    await page.screenshot({path:path.join(output,'outfits.png')});
   }
 };
 (async()=>{
@@ -200,7 +314,7 @@ const scenarios = {
   const base = `http://127.0.0.1:${server.address().port}`;
   const browser = await chromium.launch({headless:true,channel:'msedge',args:['--autoplay-policy=no-user-gesture-required']});
   try{
-    const results = await Promise.all(Object.entries(scenarios).map(async([name,run])=>{
+    const runOne = async([name,run])=>{
       const context = await browser.newContext({viewport:{width:820,height:1180}});
       const errors=[];
       try{
@@ -215,12 +329,17 @@ const scenarios = {
         await page.clock.install();
         await page.goto(base);
         await settle(page,()=>!progressLoading);
+        // Freeze time: otherwise the fake clock still follows real time and slow machines miss short states.
+        await page.clock.pauseAt(await page.evaluate(()=>Date.now()+1000));
         await run(page);
         assert.deepEqual(errors,[]);
         return {name,ok:true};
       }catch(error){ return {name,ok:false,error}; }
       finally{ await context.close(); }
-    }));
+    };
+    // Four at a time keeps the computer responsive.
+    const queue = Object.entries(scenarios), results = [];
+    await Promise.all(Array.from({length:4},async()=>{ while(queue.length) results.push(await runOne(queue.shift())); }));
     for(const r of results) console.log(r.ok?'PASS':'FAIL',r.name,r.ok?'':r.error.stack);
     console.log('screenshots',output);
     if(results.some(r=>!r.ok)) process.exitCode=1;

@@ -59,3 +59,22 @@ test('local midnight boundary resets daily count without UTC shift',()=>{
   assert.equal(plan.build(catalog,progress,late).completed.length,1);
   assert.equal(plan.build(catalog,progress,new Date(2026,9,2,0,1)).completed.length,0);
 });
+const miss = (daysAgo, extra={})=>row(daysAgo,{best_reward:0,attempt_count:2,last_reward:1,...extra});
+test('a game mistake comes first from the next day, never counts as practice, and clears once practised',()=>{
+  const key = plan.gameKey('小');
+  const old = {'大':row(20)};
+  assert.deepEqual(plan.build(catalog,{...old,[key]:miss(0)},now).due.map(i=>i.key),['大'],'not on the same day');
+  const next = plan.build(catalog,{...old,[key]:miss(1)},now);
+  assert.deepEqual(next.due.map(i=>i.key),['小','大']);
+  assert.equal(next.suggestions[0].fromGame,true);
+  assert.deepEqual(next.completed,[]);
+  assert.deepEqual(plan.build(catalog,{...old,[key]:miss(1),'小':row(0)},now).due.map(i=>i.key),['大']);
+  assert.deepEqual(plan.build(catalog,{...old,[key]:miss(1),'小':row(3)},now).due.map(i=>i.key),['小','大'],'listed once');
+});
+test('game mistakes are capped per day, expire, and ignore correct-only, reset or broken rows',()=>{
+  const many = Object.fromEntries(catalog.map(item=>[plan.gameKey(item.key),miss(1)]));
+  assert.equal(plan.build(catalog,many,now).due.length,3);
+  for(const bad of [miss(15),miss(-1),miss(1,{last_reward:3}),miss(1,{last_reward:0,attempt_count:0}),miss(1,{updated_at:'bad'})]){
+    assert.equal(plan.build(catalog,{[plan.gameKey('小')]:bad},now).due.length,0);
+  }
+});
