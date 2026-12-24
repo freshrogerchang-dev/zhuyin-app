@@ -11,6 +11,7 @@ zhuyin-app/
 ├── config.js       Supabase 連線設定
 ├── data.js         字庫資料(charData、zhuyinData)
 ├── app.js          主要邏輯(所有function)
+├── game-result.js  遊戲共用：計時器管理、錯題、最高紀錄與結算畫面
 ├── practice-plan.js 每日目標與複習日期計算（無網路／儲存副作用）
 ├── daily-practice.js 今日任務與待複習清單的介面
 ├── assets/         自製 SVG 長頸鹿與練習圖示
@@ -49,7 +50,7 @@ zhuyin-app/
 
 - 筆順偵測：國字用 Hanzi Writer 函式庫(精準)，注音符號用自己寫的簡易描摹比對(只看有沒有描到形狀，不看筆畫順序，因為沒有可信賴的注音筆順公開資料)
 - 字庫目前有 109 個國字、37 個注音符號、33 組詞語與 52 個英文字母；尚非完整低年級教材
-- 小遊戲（打地鼠、翻牌、字音配對、賽車、氣球、釣魚）的規則在 `app.js`，另有朋友對戰模式
+- 小遊戲（注音打地鼠、翻牌、字音配對、賽車、氣球、釣魚）的規則在 `app.js`，另有朋友對戰模式
 - 複習採用 2／7／14 天的簡單規則，不是完整的自適應 SRS
 
 ## 今日小任務（2026-10-02）
@@ -61,6 +62,14 @@ zhuyin-app/
 - 任務直接使用目前小孩的既有練習紀錄；不另存任務表、不重設紀錄，也沒有額外金幣扣除或重複發獎。
 - 當日完成數依每項最新紀錄計算，沒有逐日任務歷史；時區以裝置為準。既有雲端儲存若失敗，重新整理後可能不保留該次結果。
 - 新增載入中／讀取失敗／重試／沒有到期項目的介面。
+
+## 遊戲規則與結算（2026-12-24）
+
+- 每場結束後顯示結算畫面：星星、最高紀錄、最多 6 個答錯的字（點一下聽發音）、再玩一次。金幣不夠時改成帶去今日小任務。
+- 最高紀錄存在既有的 `zhuyin_app_char_progress`，key 是 `__stat_best_遊戲__`；不需要改資料庫。家長專區的「紀錄歸零」會一起清掉。
+- 注音打地鼠：聽教育部錄音，從 3 隻地鼠中找出正確符號，限時 45 秒。過 3.5 秒、打錯或錄音放不出來時才顯示符號。
+- 單人賽車：9 題答對 6 題以上才會贏。釣魚：釣錯會顯示答案並換題，亂點不會比較快。
+- 遊戲裡的延遲動作一律用 `gameLater()`，不要直接用 `setTimeout`；換頁時會全部取消，孩子才不會被拉回遊戲。
 
 ## 本機驗證
 
@@ -78,7 +87,10 @@ node --check daily-practice.js
 node --check practice-plan.js
 node --test tests/practice-plan.test.cjs
 node --test tests/learning-media.test.cjs
+node --test tests/game-result.test.cjs
 ```
+
+遊戲驗證：`node tests/games-smoke.cjs`（需求同下，使用假時鐘，各情境同時執行）。
 
 瀏覽器驗證：在已提供 `playwright` 套件與 Microsoft Edge 的開發環境執行 `node tests/browser-smoke.cjs`（若套件不在專案，設定 `NODE_PATH` 指向已安裝的 node_modules）。測試自行啟動本機伺服器、替換 `config.js` 為假資料，阻擋正式資料庫請求，並將截圖輸出至系統暫存資料夾。HanziWriter 與字型仍需網路。
 

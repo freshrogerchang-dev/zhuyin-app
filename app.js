@@ -321,6 +321,7 @@ const GAME_SCREEN_MUSIC = { 'screen-mole': 'mole', 'screen-memory': 'memory', 's
 function showScreen(id){
   if((accountLocked || accountBooting) && id !== 'screen-login') return;
   cancelLearningSpeech();
+  stopActiveGames();
   if(id !== 'screen-balloon'){
     balloonRoundActive = false;
     balloonTimers.forEach(clearTimeout);
@@ -1609,66 +1610,125 @@ function shuffleArray(arr){
   return arr;
 }
 
-// ---- 打地鼠 ----
-let moleTimer, moleActive, moleScore, moleUpIndex;
+// ---- 注音打地鼠 ----
+// 聽教育部錄音，從探出頭的 3 隻地鼠裡找出舉著正確注音牌的那一隻。
+// 題目先只放聲音；過幾秒還沒打到、打錯、或錄音放不出來時才顯示符號當提示，
+// 還不熟的孩子也能靠看形狀找到。打錯會停一下看正確答案，亂點反而比較慢。
+const MOLE_SECONDS = 45;
+const MOLE_INTRO_MS = 2800;
+const MOLE_WAVE_MS = 4500;
+const MOLE_HINT_MS = 3500;
+const MOLE_WRONG_MS = 1800;
+let moleTimer = null, moleActive = false, moleLocked = false, moleScore = 0;
+let moleTarget = null, moleWaveId = null, moleHintId = null;
+
 function startMole(){
-  speakGameQuestion('screen-mole', '點一下出現的小地鼠。');
-  const grid = document.getElementById('mole-grid');
-  grid.innerHTML = '';
-  moleScore = 0;
-  moleUpIndex = -1;
-  document.getElementById('mole-score').textContent = 0;
-  document.getElementById('mole-msg').textContent = '';
-  let timeLeft = 15;
-  document.getElementById('mole-time').textContent = timeLeft;
-
-  for(let i=0;i<9;i++){
-    const hole = document.createElement('div');
-    hole.className = 'hole';
-    hole.dataset.index = i;
-    hole.onclick = () => hitMole(i);
-    grid.appendChild(hole);
-  }
-
-  clearInterval(moleActive);
   clearInterval(moleTimer);
-  moleActive = setInterval(()=>{
-    document.querySelectorAll('.hole').forEach(h=>h.classList.remove('up'));
-    document.querySelectorAll('.hole').forEach(h=>h.textContent='');
-    moleUpIndex = Math.floor(Math.random()*9);
-    const h = document.querySelector(`.hole[data-index='${moleUpIndex}']`);
-    h.classList.add('up');
-    h.textContent = '🐹';
-  }, 700);
-
-  moleTimer = setInterval(()=>{
-    timeLeft--;
-    document.getElementById('mole-time').textContent = timeLeft;
-    if(timeLeft<=0){
-      clearInterval(moleTimer);
-      clearInterval(moleActive);
-      document.querySelectorAll('.hole').forEach(h=>{h.classList.remove('up');h.textContent='';});
-      if(duelActive && duelGameKey==='mole'){
-        reportDuelFinish(moleScore);
-      } else {
-        document.getElementById('mole-msg').textContent = `時間到！最終分數：${moleScore} 分 🎉`;
-        setTimeout(()=> showScreen('screen-arcade'), 2000);
-      }
-    }
-  },1000);
+  resetGameMisses();
+  moleScore = 0;
+  moleTarget = null;
+  moleActive = true;
+  moleLocked = true;
+  let timeLeft = MOLE_SECONDS;
+  document.getElementById('mole-score').textContent = 0;
+  document.getElementById('mole-time').textContent = timeLeft;
+  document.getElementById('mole-msg').textContent = '';
+  document.getElementById('mole-target').textContent = '👂';
+  const grid = document.getElementById('mole-grid');
+  grid.replaceChildren(...Array.from({length:9}, ()=>{
+    const hole = document.createElement('button');
+    hole.className = 'hole';
+    hole.onclick = () => hitMole(hole);
+    return hole;
+  }));
+  clearMoleHoles();
+  speakGameQuestion('screen-mole', '聽聲音，找注音！');
+  gameLater(()=>{
+    nextMoleTarget();
+    moleTimer = setInterval(()=>{
+      timeLeft--;
+      document.getElementById('mole-time').textContent = timeLeft;
+      if(timeLeft <= 0) finishMole();
+    }, 1000);
+  }, MOLE_INTRO_MS);
 }
-function hitMole(i){
-  if(i===moleUpIndex){
+function clearMoleHoles(){
+  document.querySelectorAll('#mole-grid .hole').forEach(hole=>{
+    hole.className = 'hole';
+    hole.dataset.symbol = '';
+    hole.replaceChildren();
+    hole.setAttribute('aria-label', '地鼠洞');
+  });
+}
+function revealMoleTarget(){ document.getElementById('mole-target').textContent = moleTarget; }
+function playMoleTarget(){
+  const target = moleTarget;
+  playZhuyinClip(target).then(ok=>{ if(!ok && moleActive && moleTarget === target) revealMoleTarget(); });
+}
+function nextMoleTarget(){
+  const symbols = zhuyinData.map(z=>z.symbol).filter(s=> s !== moleTarget);
+  moleTarget = pickWeightedFrom(symbols);
+  document.getElementById('mole-target').textContent = '👂';
+  cancelGameLater(moleHintId);
+  moleHintId = gameLater(revealMoleTarget, MOLE_HINT_MS);
+  showMoleWave();
+}
+function showMoleWave(){
+  clearMoleHoles();
+  const others = shuffleArray(zhuyinData.map(z=>z.symbol).filter(s=> s !== moleTarget)).slice(0, 2);
+  const holes = shuffleArray([...document.querySelectorAll('#mole-grid .hole')]);
+  [moleTarget, ...others].forEach((symbol, i)=>{
+    const hole = holes[i];
+    hole.classList.add('up');
+    hole.dataset.symbol = symbol;
+    hole.setAttribute('aria-label', `地鼠 ${symbol}`);
+    const sign = document.createElement('span');
+    sign.className = 'mole-sign';
+    sign.textContent = symbol;
+    const face = document.createElement('span');
+    face.className = 'mole-face';
+    face.textContent = '🐹';
+    hole.append(sign, face);
+  });
+  moleLocked = false;
+  playMoleTarget();
+  // 沒打到就換個位置再出現，題目不變，也不算答錯。
+  moleWaveId = gameLater(showMoleWave, MOLE_WAVE_MS);
+}
+function hitMole(hole){
+  if(!moleActive || moleLocked || !hole.dataset.symbol) return;
+  moleLocked = true;
+  cancelGameLater(moleWaveId);
+  cancelGameLater(moleHintId);
+  if(hole.dataset.symbol === moleTarget){
     playMoleHitSound();
     moleScore++;
     document.getElementById('mole-score').textContent = moleScore;
     if(duelActive && duelGameKey==='mole') reportDuelProgress(moleScore);
-    const h = document.querySelector(`.hole[data-index='${i}']`);
-    h.classList.remove('up');
-    h.textContent = '';
-    moleUpIndex = -1;
+    hole.classList.add('hit');
+    hole.querySelector('.mole-face').textContent = '💫';
+    revealMoleTarget();
+    moleWaveId = gameLater(nextMoleTarget, 600);
   } else {
     playMoleMissSound();
+    noteGameMiss(moleTarget);
+    hole.classList.add('wrong');
+    document.querySelector(`#mole-grid .hole[data-symbol="${moleTarget}"]`).classList.add('answer');
+    revealMoleTarget();
+    moleWaveId = gameLater(showMoleWave, MOLE_WRONG_MS);
+  }
+}
+function finishMole(){
+  clearInterval(moleTimer);
+  cancelGameLater(moleWaveId);
+  cancelGameLater(moleHintId);
+  moleActive = false;
+  clearMoleHoles();
+  if(duelActive && duelGameKey==='mole'){
+    reportDuelFinish(moleScore);
+  } else {
+    document.getElementById('mole-msg').textContent = '時間到！';
+    gameLater(()=> finishSoloGame('mole', moleScore, `打中 ${moleScore} 隻注音地鼠`), 1200);
   }
 }
 
@@ -1678,6 +1738,7 @@ let memoryCards = [], memoryFlipped = [], memoryMoves = 0, memoryMatchedCount = 
 
 function startMemory(){
   speakGameQuestion('screen-memory', '翻開卡片，找出一樣的動物。');
+  resetGameMisses();
   memoryMoves = 0;
   memoryMatchedCount = 0;
   memoryFlipped = [];
@@ -1725,13 +1786,13 @@ function flipMemoryCard(id){
         if(duelActive && duelGameKey==='memory'){
           reportDuelFinish(memoryMoves);
         } else {
-          document.getElementById('memory-msg').textContent = `太棒了！用 ${memoryMoves} 次翻牌全部配對成功 🎉`;
-          setTimeout(()=> showScreen('screen-arcade'), 2000);
+          document.getElementById('memory-msg').textContent = '全部配對成功！🎉';
+          gameLater(()=> finishSoloGame('memory', memoryMoves, `翻了 ${memoryMoves} 次，全部配對成功`), 1200);
         }
       }
     } else {
       playMismatchSound();
-      setTimeout(()=>{
+      gameLater(()=>{
         a.flipped = false; b.flipped = false;
         memoryFlipped = [];
         memoryLock = false;
@@ -1742,11 +1803,19 @@ function flipMemoryCard(id){
 }
 
 // ---- 字音配對 ----
-let matchPairs = [], matchZhuyinOrder = [], matchSelectedChar = null, matchSelectedZhuyin = null, matchSolvedCount = 0, matchStartTime = 0;
+let matchPairs = [], matchZhuyinOrder = [], matchSelectedChar = null, matchSelectedZhuyin = null, matchSolvedCount = 0, matchStartTime = 0, matchLocked = false;
 
 function startMatch(){
   speakGameQuestion('screen-match', '點選國字，聽發音，再找出相同的注音。');
-  const chosenChars = shuffleArray(Object.keys(charData).slice()).slice(0,5);
+  resetGameMisses();
+  matchLocked = false;
+  // 同音字(例如地、弟)不能同場出現，否則兩張一樣的注音牌會分不清是誰的，最後卡關。
+  const usedZhuyin = new Set();
+  const chosenChars = shuffleArray(Object.keys(charData)).filter(c=>{
+    if(usedZhuyin.has(charData[c].zhuyin)) return false;
+    usedZhuyin.add(charData[c].zhuyin);
+    return true;
+  }).slice(0,5);
   matchPairs = chosenChars.map(c=>({char:c, zhuyin:charData[c].zhuyin, solved:false}));
   matchZhuyinOrder = shuffleArray(matchPairs.map(p=>p.zhuyin));
   matchSelectedChar = null;
@@ -1777,8 +1846,8 @@ function renderMatchColumns(){
     colZhuyin.appendChild(el);
   });
 }
-function selectMatchChar(c){ speakGameQuestion('screen-match',c); matchSelectedChar = c; renderMatchColumns(); tryMatchResolve(); }
-function selectMatchZhuyin(z){ matchSelectedZhuyin = z; renderMatchColumns(); tryMatchResolve(); }
+function selectMatchChar(c){ if(matchLocked) return; speakGameQuestion('screen-match',c); matchSelectedChar = c; renderMatchColumns(); tryMatchResolve(); }
+function selectMatchZhuyin(z){ if(matchLocked) return; matchSelectedZhuyin = z; renderMatchColumns(); tryMatchResolve(); }
 function tryMatchResolve(){
   if(matchSelectedChar===null || matchSelectedZhuyin===null) return;
   const pair = matchPairs.find(p=>p.char===matchSelectedChar);
@@ -1792,13 +1861,17 @@ function tryMatchResolve(){
       if(duelActive && duelGameKey==='match'){
         reportDuelFinish(Math.round((Date.now()-matchStartTime)/1000));
       } else {
-        document.getElementById('match-msg').textContent = '全部配對成功，太厲害了！🎉';
-        setTimeout(()=> showScreen('screen-arcade'), 2000);
+        const seconds = Math.max(1, Math.round((Date.now()-matchStartTime)/1000));
+        document.getElementById('match-msg').textContent = '全部配對成功！🎉';
+        gameLater(()=> finishSoloGame('match', seconds, `花了 ${seconds} 秒，全部配對成功`), 1200);
       }
     }
   } else {
+    noteGameMiss(pair.char);
+    matchLocked = true;
     document.getElementById('match-msg').textContent = '再試試看，配對不對喔';
-    setTimeout(()=>{
+    gameLater(()=>{
+      matchLocked = false;
       matchSelectedChar = null;
       matchSelectedZhuyin = null;
       renderMatchColumns();
@@ -1809,16 +1882,19 @@ function tryMatchResolve(){
 
 // ---- 注音賽車 ----
 // 玩法：一路上會出現 RACE_QUESTION_COUNT 題二選一的題目(答案分別在左邊/右邊)，
-// 用滑鼠點選或鍵盤 ←/→ 作答。答對「衝刺」前進一大步，答錯就跟對手一樣「慢慢開」，
-// 對手每一題都固定前進 RACE_SLOW_STEP，所以只要不是每題都答對，最多也只會被追平，
-// 不會被對手超車，鼓勵小朋友多答對來拉開差距。
+// 用滑鼠點選或鍵盤 ←/→ 作答。答對「衝刺」前進一大步，答錯「慢慢開」只前進一小步，
+// 對手每一題都固定前進 RACE_SLOW_STEP，9 題剛好到終點。單人版答對 6 題以上會贏，
+// 答對 5 題以下會被超車(亂猜大約四次才贏一次)，這樣贏了才有成就感。
 const RACE_QUESTION_COUNT = 9;
 const RACE_FINISH = 90; // 車子跑到終點旗子前的百分比位置
-const RACE_SLOW_STEP = 10; // 答錯時，我方跟對手都前進的百分比("慢慢開")
-const RACE_SPRINT_STEP = 20; // 答對時，我方額外衝刺前進的百分比
+const RACE_SLOW_STEP = 10; // 單人版對手每題前進的百分比；跟朋友對戰時答錯也用這個值
+const RACE_SPRINT_STEP = 20; // 跟朋友對戰時，答對前進的百分比
+const RACE_SOLO_RIGHT_STEP = 14; // 單人版答對前進的百分比
+const RACE_SOLO_WRONG_STEP = 4; // 單人版答錯前進的百分比
 let raceQuestionIndex = 0, raceProgress = 0, raceRivalProgress = 0, raceActive = false, raceLocked = false, raceCurrentChar = null, raceCorrectSide = null;
 
 function startRace(){
+  resetGameMisses();
   raceQuestionIndex = 0;
   raceProgress = 0;
   raceRivalProgress = 0;
@@ -1868,12 +1944,13 @@ function pickRaceAnswer(side){
   }
   document.getElementById('race-car-player').style.left = (side === 'left' ? 25 : 75) + '%';
   raceRivalProgress += RACE_SLOW_STEP;
-  raceProgress += isCorrect ? RACE_SPRINT_STEP : RACE_SLOW_STEP;
+  raceProgress += isCorrect ? RACE_SOLO_RIGHT_STEP : RACE_SOLO_WRONG_STEP;
+  if(!isCorrect) noteGameMiss(raceCurrentChar);
   if(isCorrect) playRaceMoveSound(); else playRaceBlockedSound();
   updateRaceCars();
 
   const raceOver = raceProgress >= RACE_FINISH || raceRivalProgress >= RACE_FINISH || raceQuestionIndex >= RACE_QUESTION_COUNT;
-  setTimeout(()=>{
+  gameLater(()=>{
     raceLocked = false;
     if(raceOver) finishRace();
     else nextRaceQuestion();
@@ -1888,18 +1965,12 @@ function finishRace(){
   document.removeEventListener('keydown', handleRaceKeydown);
   document.getElementById('race-hitzone-left').onclick = null;
   document.getElementById('race-hitzone-right').onclick = null;
-  let msg;
-  if(raceProgress > raceRivalProgress){
-    playRaceWinSound();
-    incrementRaceWins();
-    msg = '衝過終點線，你贏了！🏆';
-  } else if(raceProgress === raceRivalProgress){
-    msg = '你們同時衝線，打成平手！握手言和 🤝';
-  } else {
-    msg = '差一點點就贏了，再挑戰一次吧！加油！';
-  }
-  document.getElementById('race-msg').textContent = msg;
-  setTimeout(()=> showScreen('screen-arcade'), 2000);
+  const won = raceProgress > raceRivalProgress;
+  if(won) incrementRaceWins();
+  const correct = raceQuestionIndex - gameMissCount;
+  document.getElementById('race-msg').textContent = won ? '衝過終點線！🏁' : '對手先到終點了！';
+  gameLater(()=> finishSoloGame('race', correct,
+    `答對 ${correct} / ${raceQuestionIndex} 題` + (won ? `，總共贏過 ${raceWinCount} 次` : '，答對 6 題就會贏喔'), won), 1200);
 }
 
 // ---- 注音賽車：跟朋友對戰 ----
@@ -1996,7 +2067,7 @@ function handleMpOpponentLeave(){
     mpActive = false;
     document.removeEventListener('keydown', handleMpRaceKeydown);
     document.getElementById('mp-race-msg').textContent = '朋友離開了比賽 😢';
-    setTimeout(()=>{ cleanupMultiChannel(); showScreen('screen-arcade'); }, 2000);
+    gameLater(()=>{ cleanupMultiChannel(); showScreen('screen-arcade'); }, 2000);
   }
 }
 function cleanupMultiChannel(){
@@ -2017,10 +2088,11 @@ function startMultiCountdown(goAt){
       return;
     }
     numEl.textContent = remain;
-    setTimeout(tick, 200);
+    gameLater(tick, 200);
   })();
 }
 function startMultiRaceMatch(){
+  resetGameMisses();
   mpQuestionIndex = 0;
   mpProgress = 0;
   mpOpponentProgress = 0;
@@ -2071,12 +2143,13 @@ function pickMpRaceAnswer(side){
   }
   document.getElementById('mp-race-car-player').style.left = (side === 'left' ? 25 : 75) + '%';
   mpProgress += isCorrect ? RACE_SPRINT_STEP : RACE_SLOW_STEP;
+  if(!isCorrect) noteGameMiss(mpCurrentChar);
   if(isCorrect) playRaceMoveSound(); else playRaceBlockedSound();
   updateMpRaceCars();
   broadcastMpProgress();
 
   const selfDone = mpProgress >= RACE_FINISH || mpQuestionIndex >= RACE_QUESTION_COUNT;
-  setTimeout(()=>{
+  gameLater(()=>{
     mpLocked = false;
     if(selfDone) finishMultiRaceSelf();
     else nextMpRaceQuestion();
@@ -2114,18 +2187,13 @@ function receiveMpOpponentFinish(payload){
 function renderMpRaceResult(){
   if(mpResultShown) return;
   mpResultShown = true;
-  let msg;
-  if(mpProgress > mpOpponentProgress){
-    playRaceWinSound();
-    incrementRaceWins();
-    msg = '衝過終點線，你贏了！🏆';
-  } else if(mpProgress === mpOpponentProgress){
-    msg = '你們同時衝線，打成平手！握手言和 🤝';
-  } else {
-    msg = '朋友先衝過終點，差一點點，再挑戰一次吧！';
-  }
-  document.getElementById('mp-race-msg').textContent = msg;
-  setTimeout(()=>{ cleanupMultiChannel(); showScreen('screen-arcade'); }, 2500);
+  const outcome = mpProgress > mpOpponentProgress ? 'win' : mpProgress === mpOpponentProgress ? 'tie' : 'lose';
+  if(outcome === 'win') incrementRaceWins();
+  document.getElementById('mp-race-msg').textContent = '比賽結束！🏁';
+  gameLater(()=>{
+    cleanupMultiChannel();
+    finishFriendGame(outcome, {win:'你先衝過終點線！', tie:'你們同時衝過終點線！', lose:'差一點點就追上了！'}[outcome], MP_RACE_COST, openMultiRaceLobby);
+  }, 1200);
 }
 function leaveMultiRaceMatch(){
   if(mpActive){
@@ -2144,7 +2212,7 @@ function leaveMultiRaceMatch(){
 // 對方目前的成績，兩邊都玩完才比賽果(打地鼠/打氣球比分數高，翻牌配對
 // 比翻牌次數少，字音配對比花的秒數少)。
 const DUEL_GAMES = {
-  mole:    { title:'打地鼠',   emoji:'🔨', screen:'screen-mole',    msgEl:'mole-msg',    lowerWins:false, unit:'分' },
+  mole:    { title:'注音打地鼠', emoji:'🔨', screen:'screen-mole',    msgEl:'mole-msg',    lowerWins:false, unit:'分' },
   memory:  { title:'翻牌配對', emoji:'🃏', screen:'screen-memory',  msgEl:'memory-msg',  lowerWins:true,  unit:'次' },
   match:   { title:'字音配對', emoji:'🔗', screen:'screen-match',   msgEl:'match-msg',   lowerWins:true,  unit:'秒' },
   balloon: { title:'打氣球',   emoji:'🎈', screen:'screen-balloon', msgEl:'balloon-msg', lowerWins:false, unit:'分' },
@@ -2257,12 +2325,13 @@ function cleanupDuelChannel(){
 function handleDuelOpponentLeave(){
   if(document.getElementById('screen-duel-lobby').classList.contains('active')){
     document.getElementById('duel-wait-msg').textContent = '朋友離開了，請重新開始';
-  } else if(duelActive){
+  } else if(duelActive || (duelSelfDone && !duelResultShown)){
     duelActive = false;
+    duelResultShown = true;
     hideDuelBadge();
     const msgEl = document.getElementById(DUEL_GAMES[duelGameKey].msgEl);
     if(msgEl) msgEl.textContent = '朋友離開了比賽 😢';
-    setTimeout(()=>{ cleanupDuelChannel(); showScreen('screen-arcade'); }, 2000);
+    gameLater(()=>{ cleanupDuelChannel(); showScreen('screen-arcade'); }, 2000);
   }
 }
 function startDuelCountdown(goAt){
@@ -2278,7 +2347,7 @@ function startDuelCountdown(goAt){
       return;
     }
     numEl.textContent = remain;
-    setTimeout(tick, 200);
+    gameLater(tick, 200);
   })();
 }
 function beginDuelPlay(){
@@ -2328,6 +2397,7 @@ function reportDuelFinish(metric){
   duelSelfMetric = metric;
   duelActive = false;
   if(duelChannel) duelChannel.send({type:'broadcast', event:'finish', payload:{metric}});
+  document.getElementById(DUEL_GAMES[duelGameKey].msgEl).textContent = '你完成了！等朋友玩完…';
   maybeRenderDuelResult();
 }
 function receiveDuelOpponentFinish(payload){
@@ -2343,14 +2413,13 @@ function maybeRenderDuelResult(){
   const info = DUEL_GAMES[duelGameKey];
   const tie = duelSelfMetric === duelOpponentMetric;
   const iWin = info.lowerWins ? duelSelfMetric < duelOpponentMetric : duelSelfMetric > duelOpponentMetric;
-  let msg;
-  if(tie) msg = `你們打成平手！都是 ${duelSelfMetric}${info.unit}，太厲害了 🤝`;
-  else if(iWin) msg = `跟朋友比賽，你贏了！你 ${duelSelfMetric}${info.unit}，朋友 ${duelOpponentMetric}${info.unit} 🏆`;
-  else msg = `朋友比較厲害，你 ${duelSelfMetric}${info.unit}，朋友 ${duelOpponentMetric}${info.unit}，再挑戰一次吧！`;
-  const msgEl = document.getElementById(info.msgEl);
-  if(msgEl) msgEl.textContent = msg;
+  document.getElementById(info.msgEl).textContent = '比賽結束！';
   hideDuelBadge();
-  setTimeout(()=>{ cleanupDuelChannel(); showScreen('screen-arcade'); }, 2500);
+  gameLater(()=>{
+    cleanupDuelChannel();
+    finishFriendGame(tie ? 'tie' : iWin ? 'win' : 'lose',
+      `你 ${duelSelfMetric} ${info.unit}，朋友 ${duelOpponentMetric} ${info.unit}`, duelCost, openDuelLobby);
+  }, 1200);
 }
 function leaveDuelMatch(){
   if(duelActive){
@@ -2371,10 +2440,13 @@ const BALLOON_RISE_SECONDS = 14;
 const BALLOON_LANES = [13, 38, 62, 87]; // 直式標籤預留兩側空間，避免窄螢幕裁切
 let balloonRound = 0, balloonScore = 0, balloonCurrentChar = null, balloonRoundActive = false;
 let balloonTimers = [];
+let balloonCleanCount = 0, balloonRoundMissed = false; // 沒戳錯、一次就戳對的回合數
 
 function startBalloon(){
   balloonRound = 0;
   balloonScore = 0;
+  balloonCleanCount = 0;
+  resetGameMisses();
   document.getElementById('balloon-score').textContent = 0;
   document.getElementById('balloon-msg').textContent = '';
   nextBalloonRound();
@@ -2398,6 +2470,7 @@ function nextBalloonRound(){
   document.getElementById('balloon-char').textContent = balloonCurrentChar;
   speakGameQuestion('screen-balloon',balloonCurrentChar);
   balloonRoundActive = true;
+  balloonRoundMissed = false;
 
   shuffleArray(data.options.slice()).forEach((opt, i)=>{
     const balloon = document.createElement('div');
@@ -2433,6 +2506,7 @@ function nextBalloonRound(){
   balloonTimers.push(setTimeout(()=>{
     if(balloonRoundActive){
       balloonRoundActive = false;
+      if(!balloonRoundMissed) noteGameMiss(balloonCurrentChar);
       balloonTimers.push(setTimeout(()=> nextBalloonRound(), 400));
     }
   }, BALLOON_RISE_SECONDS * 1000 + 100));
@@ -2445,6 +2519,7 @@ function popBalloon(balloon, isCorrect){
   if(isCorrect){
     playBalloonPopSound();
     balloonScore++;
+    if(!balloonRoundMissed) balloonCleanCount++;
     document.getElementById('balloon-score').textContent = balloonScore;
     if(duelActive && duelGameKey==='balloon') reportDuelProgress(balloonScore);
     balloonRoundActive = false;
@@ -2452,6 +2527,8 @@ function popBalloon(balloon, isCorrect){
     balloonTimers.push(setTimeout(()=> nextBalloonRound(), 700));
   } else {
     playMismatchSound();
+    if(!balloonRoundMissed) noteGameMiss(balloonCurrentChar);
+    balloonRoundMissed = true;
     setTimeout(()=> balloon.remove(), 250);
   }
 }
@@ -2461,22 +2538,26 @@ function finishBalloon(){
   if(duelActive && duelGameKey==='balloon'){
     reportDuelFinish(balloonScore);
   } else {
-    document.getElementById('balloon-msg').textContent = `打氣球結束！戳對了 ${balloonScore} / ${BALLOON_ROUND_COUNT} 個 🎈`;
-    balloonTimers.push(setTimeout(()=> showScreen('screen-arcade'), 2000));
+    document.getElementById('balloon-msg').textContent = '打氣球結束！🎈';
+    gameLater(()=> finishSoloGame('balloon', balloonCleanCount, `一次就戳對 ${balloonCleanCount} / ${BALLOON_ROUND_COUNT} 個`), 1200);
   }
 }
 
 // ---- 比賽釣魚 ----
 // 藍色毛怪(你)跟綠色大眼仔(跟朋友對戰時才會出現的朋友)一起釣魚:
 // 畫面上方出現一個國字，池塘裡游著 4 條魚，每條魚身上寫一個候選注音，
-// 釣到寫著正確注音的魚就得一分、馬上換下一題，釣錯的魚甩一下可以再試，
+// 釣到寫著正確注音的魚就得一分、馬上換下一題；釣錯了會停下來看正確答案，
+// 再換下一題(沒有第二次機會，所以每條魚都點一遍不會比較快)，
 // 限時 30 秒，看誰在時間內釣到最多正確的魚(玩法跟打地鼠一樣是限時搶分，
 // 只是把「隨機打地鼠」換成「找出正確注音」)。
 const FISH_DURATION = 30;
+const FISH_WRONG_MS = 1500;
+let fishLocked = false;
 let fishTimer = null, fishTimeLeft = FISH_DURATION, fishScore = 0, fishActive = false;
 let fishCurrentChar = null, fishCorrectAnswer = null;
 
 function startFish(){
+  resetGameMisses();
   fishScore = 0;
   fishTimeLeft = FISH_DURATION;
   fishActive = true;
@@ -2495,13 +2576,14 @@ function startFish(){
       if(duelActive && duelGameKey==='fish'){
         reportDuelFinish(fishScore);
       } else {
-        document.getElementById('fish-msg').textContent = `時間到！釣到 ${fishScore} 隻正確的魚 🎣`;
-        setTimeout(()=> showScreen('screen-arcade'), 2000);
+        document.getElementById('fish-msg').textContent = '時間到！🎣';
+        gameLater(()=> finishSoloGame('fish', fishScore, `釣到 ${fishScore} 隻正確的魚`), 1200);
       }
     }
   }, 1000);
 }
 function nextFishRound(){
+  fishLocked = false;
   fishCurrentChar = pickWeightedFrom(Object.keys(charData));
   const data = charData[fishCurrentChar];
   document.getElementById('fish-char').textContent = fishCurrentChar;
@@ -2517,6 +2599,7 @@ function nextFishRound(){
     emoji.textContent = '🐟';
     const label = document.createElement('div');
     label.className = 'fish-label';
+    label.dataset.zhuyin = opt;
     renderVerticalZhuyin(label, opt);
     fish.appendChild(emoji);
     fish.appendChild(label);
@@ -2525,20 +2608,21 @@ function nextFishRound(){
   });
 }
 function catchFish(fish, label, isCorrect){
-  if(!fishActive) return;
+  if(!fishActive || fishLocked) return;
+  fishLocked = true;
   if(isCorrect){
     playBalloonPopSound();
     label.classList.add('correct');
-    fish.onclick = null;
     fishScore++;
     document.getElementById('fish-score').textContent = fishScore;
     if(duelActive && duelGameKey==='fish') reportDuelProgress(fishScore);
-    setTimeout(()=>{ if(fishActive) nextFishRound(); }, 350);
   } else {
     playMismatchSound();
+    noteGameMiss(fishCurrentChar);
     label.classList.add('wrong');
-    setTimeout(()=> label.classList.remove('wrong'), 300);
+    document.querySelector(`#fish-pond .fish-label[data-zhuyin="${fishCorrectAnswer}"]`).classList.add('correct');
   }
+  gameLater(()=>{ if(fishActive) nextFishRound(); }, isCorrect ? 350 : FISH_WRONG_MS);
 }
 
 installGameSpeechButtons();

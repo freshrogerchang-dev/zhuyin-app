@@ -15,7 +15,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/hanzi-writer@3/dist/hanzi-writer.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
-<link rel="stylesheet" href="style.css?v=20261003-auth">
+<link rel="stylesheet" href="style.css?v=20261224-games">
 </head>
 <body>
 <div id="app">
@@ -314,6 +314,30 @@
     </div>
   </div>
 
+  <!-- 遊戲結算 -->
+  <div class="screen" id="screen-game-result">
+    <div class="topbar">
+      <button class="back-btn" onclick="showScreen('screen-arcade')">← 遊戲大廳</button>
+      <div class="coin-badge"><span class="icon">🪙</span><span class="coin-count">8</span></div>
+    </div>
+    <div class="card">
+      <div class="mascot" id="game-result-mascot">🎉</div>
+      <h1 id="game-result-title">太棒了！</h1>
+      <div class="stars game-stars" id="game-result-stars" role="img"></div>
+      <p class="game-result-detail" id="game-result-detail"></p>
+      <p class="game-result-best" id="game-result-best"></p>
+      <div class="game-misses" id="game-result-misses" hidden>
+        <h2>這些再認識一次</h2>
+        <p class="sub">點一下可以聽發音</p>
+        <div class="miss-list" id="game-result-miss-list"></div>
+      </div>
+      <button class="btn btn-primary" id="game-result-replay" onclick="replayFromGameResult()">🔁 再玩一次</button>
+      <button class="btn btn-secondary" onclick="showScreen('screen-arcade')">換別的遊戲</button>
+      <button class="btn btn-secondary" onclick="showScreen('screen-home')">回首頁</button>
+      <div class="msg" id="game-result-msg"></div>
+    </div>
+  </div>
+
   <!-- 遊戲大廳 -->
   <div class="screen" id="screen-arcade">
     <div class="topbar">
@@ -326,7 +350,7 @@
       <div class="game-list">
         <div class="game-card">
           <div class="emoji">🔨</div>
-          <div class="info"><b>打地鼠</b><span>花 5 🪙 玩一次</span></div>
+          <div class="info"><b>注音打地鼠</b><span>花 5 🪙 玩一次</span></div>
           <button onclick="openDuelMode('mole',5)">玩</button>
         </div>
         <div class="game-card">
@@ -366,9 +390,10 @@
       <div class="coin-badge"><span class="icon">🪙</span><span class="coin-count">8</span></div>
     </div>
     <div class="card">
-      <h2>打地鼠</h2>
+      <h2>注音打地鼠</h2>
+      <div class="mole-target-row"><span>聽聽看：</span><span class="mole-target" id="mole-target" aria-live="polite">👂</span></div>
       <div class="mole-stats">
-        <span>⏱ <span id="mole-time">15</span>s</span>
+        <span>⏱ <span id="mole-time">45</span>s</span>
         <span>分數：<span id="mole-score">0</span></span>
       </div>
       <div class="duel-badge" id="mole-duel-badge" style="display:none;">👦👧 <span id="mole-duel-text">對手：-</span></div>
@@ -685,9 +710,10 @@
 <script src="account-store.js?v=20261003-auth"></script>
 <script src="account-auth.js?v=20261003-auth"></script>
 <script src="data.js"></script>
-<script src="learning-media.js?v=20261002-audio"></script>
+<script src="learning-media.js?v=20261224-games"></script>
 <script src="practice-plan.js?v=20261002"></script>
 <script src="daily-practice.js?v=20261002"></script>
-<script src="app.js?v=20261003-auth"></script>
+<script src="game-result.js?v=20261224-games"></script>
+<script src="app.js?v=20261224-games"></script>
 </body>
 </html>
